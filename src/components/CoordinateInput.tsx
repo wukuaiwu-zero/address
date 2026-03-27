@@ -4,14 +4,18 @@ import { isFullValueCoordinate } from '@/lib/geo';
 
 export type CoordMode = 'wgs84' | 'cartesian';
 
+/**
+ * 坐标手动输入弹窗组件 (CoordinateInput)
+ * 提供一个定制化的数字小键盘，用于快速输入经纬度或高斯-克吕格全值坐标
+ */
 interface CoordinateInputProps {
-  open: boolean;
-  onClose: () => void;
-  onSave: (coords: { a: number; b: number }) => void;
-  mode: CoordMode;
-  title: string;
-  initialA?: number;
-  initialB?: number;
+  open: boolean;                                     // 弹窗是否打开
+  onClose: () => void;                               // 点击取消或背景关闭的回调
+  onSave: (coords: { a: number; b: number }) => void;// 点击确认保存时的回调
+  mode: CoordMode;                                   // 当前坐标输入模式 (wgs84 或 cartesian)
+  title: string;                                     // 弹窗顶部显示的标题
+  initialA?: number;                                 // 欲编辑坐标 A 的初始值
+  initialB?: number;                                 // 欲编辑坐标 B 的初始值
 }
 
 export default function CoordinateInput({
@@ -41,6 +45,9 @@ export default function CoordinateInput({
     onClose();
   };
 
+  /**
+   * 处理虚拟数字键盘按键点击事件
+   */
   const handleKey = (key: string, target: 'a' | 'b') => {
     const setter = target === 'a' ? setValueA : setValueB;
     const value = target === 'a' ? valueA : valueB;
@@ -76,7 +83,7 @@ export default function CoordinateInput({
             exit={{ y: '100%' }}
             transition={{ duration: 0.3, ease: [0.2, 0.0, 0, 1.0] }}
           >
-            {/* Header */}
+            {/* 弹窗顶部标题栏 (Header) */}
             <div className="flex items-center justify-between mb-6">
               <h2 className="font-label text-foreground text-base">{title}</h2>
               <button onClick={onClose} className="font-label text-muted-foreground px-3 py-1">
@@ -84,7 +91,7 @@ export default function CoordinateInput({
               </button>
             </div>
 
-            {/* Fields */}
+            {/* 坐标系两个维度的切换输入框区域 (Fields) */}
             <div className="grid grid-cols-2 gap-4 mb-6">
               <div
                 className={`p-4 rounded-lg border-2 transition-colors duration-150 cursor-pointer ${
@@ -110,7 +117,7 @@ export default function CoordinateInput({
               </div>
             </div>
 
-            {/* Numeric Keypad */}
+            {/* 自定义虚拟数字键盘 (Numeric Keypad) */}
             <div className="grid grid-cols-3 gap-2 mb-4">
               {keys.map((key) => (
                 <button

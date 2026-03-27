@@ -1,10 +1,15 @@
 import { useMemo, useState, useRef, useCallback, useEffect } from 'react';
 
+/**
+ * 网格视图组件 (GridView)
+ * 用于在二维笛卡尔坐标系下绘制用户原点和目标点之间的相对位置关系。
+ * 支持触控拖拽平移、双指缩放和双击放大。
+ */
 interface GridViewProps {
-  myX: number;
-  myY: number;
-  targetX: number;
-  targetY: number;
+  myX: number;       // 我方横轴坐标 (高斯-克吕格模型下为 X=北向)
+  myY: number;       // 我方纵轴坐标 (高斯-克吕格模型下为 Y=东向)
+  targetX: number;   // 目标横轴坐标
+  targetY: number;   // 目标纵轴坐标
 }
 
 export default function GridView({ myX, myY, targetX, targetY }: GridViewProps) {
@@ -12,12 +17,12 @@ export default function GridView({ myX, myY, targetX, targetY }: GridViewProps) 
   const PADDING = 36;
   const inner = SIZE - PADDING * 2;
 
-  // Relative position of target (my = origin)
-  // X is Northing (vertical), Y is Easting (horizontal)
+  // 计算目标点相对于原点（我方）的偏差距离
+  // 在高斯-克吕格坐标系中，X 代表 Northing (纵向/北)，Y 代表 Easting (横向/东)
   const dNorthing = targetX - myX;
   const dEasting = targetY - myY;
 
-  // Zoom & pan state
+  // 视图的交互状态：缩放比例与拖拽平移偏移量
   const [zoom, setZoom] = useState(1);
   const [panX, setPanX] = useState(0);
   const [panY, setPanY] = useState(0);
@@ -27,14 +32,14 @@ export default function GridView({ myX, myY, targetX, targetY }: GridViewProps) 
   const lastPinchDist = useRef<number | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
 
-  // Reset zoom/pan when coordinates change significantly
+  // 当监测到坐标系数值发生重大变更时，自动复原网格的缩放与平移偏移量
   useEffect(() => {
     setZoom(1);
     setPanX(0);
     setPanY(0);
   }, [myX, myY, targetX, targetY]);
 
-  // Base scale: fit both points with margin
+  // 计算基础缩放比例：根据目标与原点的相对距离，保证两者都能在画布内完整展示（留有视觉边距）
   const baseScale = useMemo(() => {
     const maxAbs = Math.max(Math.abs(dEasting), Math.abs(dNorthing), 1);
     const range = maxAbs * 1.3;
@@ -43,7 +48,7 @@ export default function GridView({ myX, myY, targetX, targetY }: GridViewProps) 
 
   const scale = baseScale * zoom;
 
-  // Nice grid step based on visible range
+  // 动态计算合理的网格刻度步进值：依据目前可视范围动态调整以防止刻度过于密集
   const gridStep = useMemo(() => {
     const visibleRange = inner / 2 / scale;
     const rawStep = visibleRange / 3;
@@ -59,11 +64,12 @@ export default function GridView({ myX, myY, targetX, targetY }: GridViewProps) 
   const cx = SIZE / 2 + panX;
   const cy = SIZE / 2 + panY;
 
-  // Target in screen coords (Easting=horizontal right, Northing=vertical up)
+  // 计算目标点在 SVG 屏幕直角坐标系中的最终投影落点
+  // 屏幕坐标系下：平移向右对应 Easting 增加，向上(即Y变小)对应 Northing 增加
   const tx = cx + dEasting * scale;
   const ty = cy - dNorthing * scale;
 
-  // Grid lines
+  // 预生成背景网格线集合
   type GridLine = { x1: number; y1: number; x2: number; y2: number; type: 'axis' | 'major' | 'sub' };
   const subStep = gridStep / 4;
   const lines: GridLine[] = [];
@@ -96,12 +102,12 @@ export default function GridView({ myX, myY, targetX, targetY }: GridViewProps) 
 
   const dist = Math.sqrt(dEasting * dEasting + dNorthing * dNorthing);
 
-  // --- Gesture handlers ---
+  // --- 手势交互事件处理器 (Gestures) ---
   const handleDoubleTap = useCallback((e: React.TouchEvent | React.MouseEvent) => {
     const now = Date.now();
     if (now - lastTapRef.current < 300) {
       e.preventDefault();
-      // Zoom in 2x, max 16x
+      // 双击手势：每次放大 2 倍，最高限制为 16 倍缩放
       setZoom(z => Math.min(z * 2, 16));
     }
     lastTapRef.current = now;
@@ -146,14 +152,14 @@ export default function GridView({ myX, myY, targetX, targetY }: GridViewProps) 
     lastPinchDist.current = null;
   }, []);
 
-  // Mouse wheel zoom for desktop
+  // 为桌面端提供鼠标滚轮支持以便缩放
   const handleWheel = useCallback((e: React.WheelEvent) => {
     e.preventDefault();
     const factor = e.deltaY > 0 ? 0.9 : 1.1;
     setZoom(z => Math.max(0.5, Math.min(z * factor, 16)));
   }, []);
 
-  // Clamp points for rendering (keep within viewbox for labels)
+  // 限制元素的渲染范围边缘计算（确保标签显示在安全视区内）
   const clampX = (v: number) => Math.max(PADDING + 2, Math.min(SIZE - PADDING - 2, v));
   const clampY = (v: number) => Math.max(PADDING + 2, Math.min(SIZE - PADDING - 2, v));
   const myVisible = cx >= PADDING && cx <= SIZE - PADDING && cy >= PADDING && cy <= SIZE - PADDING;
@@ -173,45 +179,45 @@ export default function GridView({ myX, myY, targetX, targetY }: GridViewProps) 
         onClick={handleDoubleTap}
         onWheel={handleWheel}
       >
-        {/* Clip to inner area */}
+        {/* 设置内部裁剪区域 */}
         <defs>
           <clipPath id="gridClip">
             <rect x={PADDING} y={PADDING} width={inner} height={inner} />
           </clipPath>
         </defs>
 
-        {/* Background */}
+        {/* 绘图区底色背景 */}
         <rect x={PADDING} y={PADDING} width={inner} height={inner} rx={4}
           className="fill-secondary" />
 
         <g clipPath="url(#gridClip)">
-          {/* Sub grid lines */}
+          {/* 次要/辅助 背景网格细线 */}
           {lines.filter(l => l.type === 'sub').map((l, i) => (
             <line key={`s${i}`} x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2}
               stroke="hsl(var(--muted))" strokeWidth={0.5} opacity={0.2}
             />
           ))}
 
-          {/* Major grid lines */}
+          {/* 主要 背景网格粗线 */}
           {lines.filter(l => l.type === 'major').map((l, i) => (
             <line key={`m${i}`} x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2}
               stroke="hsl(var(--muted))" strokeWidth={0.5} opacity={0.45}
             />
           ))}
 
-          {/* Axis lines */}
+          {/* 直角坐标轴心线 (X轴/Y轴 0边线) */}
           {lines.filter(l => l.type === 'axis').map((l, i) => (
             <line key={`a${i}`} x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2}
               stroke="hsl(var(--muted-foreground))" strokeWidth={1.5} opacity={0.7}
             />
           ))}
 
-          {/* Dashed connection line */}
+          {/* 我方与目标之间的距离指示虚线 */}
           <line x1={cx} y1={cy} x2={tx} y2={ty}
             stroke="hsl(var(--accent))" strokeWidth={1.5} strokeDasharray="6 3" opacity={0.7}
           />
 
-          {/* My position (origin) */}
+          {/* 渲染起点原点：我方位置 */}
           <circle cx={cx} cy={cy} r={6} className="fill-primary" />
           <circle cx={cx} cy={cy} r={3} className="fill-primary-foreground" />
           {myVisible && (
@@ -219,7 +225,7 @@ export default function GridView({ myX, myY, targetX, targetY }: GridViewProps) 
               fontSize={10} fontFamily="'IBM Plex Mono', monospace" fontWeight={700}>我方</text>
           )}
 
-          {/* Target point */}
+          {/* 渲染坐标终点：目标位置 (加入简单的闪烁动画效果) */}
           <circle cx={tx} cy={ty} r={8} className="fill-accent" opacity={0.2}>
             <animate attributeName="r" values="8;14;8" dur="2s" repeatCount="indefinite" />
             <animate attributeName="opacity" values="0.3;0;0.3" dur="2s" repeatCount="indefinite" />
@@ -233,7 +239,7 @@ export default function GridView({ myX, myY, targetX, targetY }: GridViewProps) 
               fontSize={10} fontFamily="'IBM Plex Mono', monospace" fontWeight={700}>目标</text>
           )}
 
-          {/* Distance label on line */}
+          {/* 在指示线中心绘制总体距离数值标签 */}
           <text x={(cx + tx) / 2} y={(cy + ty) / 2 - 8}
             className="fill-foreground"
             fontSize={10} fontFamily="'IBM Plex Mono', monospace" fontWeight={600}
@@ -243,7 +249,7 @@ export default function GridView({ myX, myY, targetX, targetY }: GridViewProps) 
           </text>
         </g>
 
-        {/* Grid labels (outside clip) */}
+        {/* 绘制贴附在 SVG 侧边画布外部的坐标网格文字标签 (距离刻度) */}
         {labels.map((l, i) => (
           <text key={i} x={l.x} y={l.y}
             className="fill-muted-foreground"
@@ -254,7 +260,7 @@ export default function GridView({ myX, myY, targetX, targetY }: GridViewProps) 
           </text>
         ))}
 
-        {/* Direction labels */}
+        {/* 绘制四周的东西南北 (N/S/E/W) 图例标识 */}
         <text x={SIZE - PADDING + 6} y={clampY(cy) + 4} className="fill-accent"
           fontSize={11} fontFamily="'IBM Plex Mono', monospace" fontWeight={700}>E</text>
         <text x={PADDING - 14} y={clampY(cy) + 4} className="fill-muted-foreground"
@@ -265,7 +271,7 @@ export default function GridView({ myX, myY, targetX, targetY }: GridViewProps) 
           fontSize={11} fontFamily="'IBM Plex Mono', monospace" fontWeight={700} textAnchor="middle">S</text>
       </svg>
 
-      {/* Zoom controls */}
+      {/* 底部缩放控制按钮及重置视野状态 */}
       <div className="flex items-center gap-3">
         <button
           className="w-8 h-8 rounded-md bg-secondary text-foreground font-mono text-lg active:bg-muted transition-colors"

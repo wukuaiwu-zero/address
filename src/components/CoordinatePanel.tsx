@@ -1,22 +1,28 @@
 import { type CoordMode } from './CoordinateInput';
 
+/**
+ * 坐标展示面板组件 (CoordinatePanel)
+ * 用于在主界面显示当前"我方"和"目标"的坐标数值，并提供快速唤起编辑、GPS导入的入口
+ */
 interface CoordinatePanelProps {
-  mode: CoordMode;
-  myA: number | null;
-  myB: number | null;
-  targetA: number | null;
-  targetB: number | null;
-  onMyTap: () => void;
-  onTargetTap: () => void;
-  onGpsImport: () => void;
+  mode: CoordMode;             // 当前的坐标体系模式 (wgs84 或是 cartesian)
+  myA: number | null;          // 我方位置 纬度或X
+  myB: number | null;          // 我方位置 经度或Y
+  targetA: number | null;      // 目标位置 纬度或X
+  targetB: number | null;      // 目标位置 经度或Y
+  onMyTap: () => void;         // 点击我方坐标卡片触发的回调 (通常用于打开输入弹窗)
+  onTargetTap: () => void;     // 点击目标坐标卡片触发的回调
+  onGpsImport: () => void;     // 点击"GPS导入"按钮触发的回调
 }
 
 export default function CoordinatePanel({
   mode, myA, myB, targetA, targetB, onMyTap, onTargetTap, onGpsImport
 }: CoordinatePanelProps) {
-  const labelA = mode === 'wgs84' ? 'LAT' : 'X';
-  const labelB = mode === 'wgs84' ? 'LON' : 'Y';
+  // 根据不同的模式决定坐标前缀标签文本
+  const labelA = mode === 'wgs84' ? '纬度 LAT' : 'X (北)';
+  const labelB = mode === 'wgs84' ? '经度 LON' : 'Y (东)';
 
+  // 格式化输出坐标的显示精度：经纬度保留6位小数，直角坐标保留1位小数
   const formatVal = (v: number | null, isLatLon: boolean): string => {
     if (v === null) return '—';
     return isLatLon ? v.toFixed(6) : v.toFixed(1);
@@ -26,7 +32,7 @@ export default function CoordinatePanel({
 
   return (
     <div className="grid grid-cols-2 gap-3 px-4 pb-6">
-      {/* My Position */}
+      {/* 自身 (我方) 坐标卡片 */}
       <div
         className="bg-secondary rounded-lg p-4 shadow-instrument cursor-pointer active:bg-muted transition-colors duration-150"
         onClick={onMyTap}
@@ -55,7 +61,7 @@ export default function CoordinatePanel({
         </div>
       </div>
 
-      {/* Target Position */}
+      {/* 目标 (对方) 坐标卡片 */}
       <div
         className="bg-secondary rounded-lg p-4 shadow-instrument cursor-pointer active:bg-muted transition-colors duration-150"
         onClick={onTargetTap}

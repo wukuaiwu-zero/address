@@ -86,10 +86,10 @@ export default function Index() {
     if (newMode === mode) return;
 
     if (newMode === 'cartesian') {
-      // WGS84 -> Cartesian
+      // 从经纬度 WGS84 转换为 直角平面 XYZ (高斯-克吕格)
       let newMyA = null, newMyB = null, newTargetA = null, newTargetB = null;
       if (myA !== null && myB !== null) {
-        const gk = wgs84ToGaussKruger(myA, myB); // myA is lat, myB is lon
+        const gk = wgs84ToGaussKruger(myA, myB); // myA 为纬度 (lat), myB 为经度 (lon)
         newMyA = gk.x; newMyB = gk.y;
       }
       if (targetA !== null && targetB !== null) {
@@ -98,10 +98,10 @@ export default function Index() {
       }
       setMyA(newMyA); setMyB(newMyB); setTargetA(newTargetA); setTargetB(newTargetB);
     } else {
-      // Cartesian -> WGS84
+      // 从直角平面 XYZ (高斯-克吕格) 转换为 经纬度 WGS84
       let newMyA = null, newMyB = null, newTargetA = null, newTargetB = null;
       if (myA !== null && myB !== null) {
-        const wgs = gaussKrugerToWgs84(myA, myB); // myA is x, myB is y
+        const wgs = gaussKrugerToWgs84(myA, myB); // myA 为南北轴 X, myB 为东西轴 Y
         newMyA = wgs.lat; newMyB = wgs.lon;
       }
       if (targetA !== null && targetB !== null) {
@@ -319,9 +319,9 @@ export default function Index() {
           setCachedPoints(cachedPoints.filter(p => p.id !== id));
         }}
         onSelectPoint={(point) => {
-          // You could optionally do something here, like prefiling a modal or setting it as target
-          // For now the quick tags are the primary way to use these points in the UI, 
-          // or we can set it to target directly here:
+          // 此处预留了处理缓存点选择的功能逻辑，目前点击后将直接更新目标坐标系值
+          // 并在赋值后自动关闭选择抽屉
+          // 必须保证缓存点模式和当前的展示模式一致：
           if (point.mode === mode) {
             setTargetA(point.a);
             setTargetB(point.b);

@@ -1,4 +1,5 @@
-// Haversine distance (meters) between two WGS84 points
+// 计算两个 WGS84 经纬度坐标点之间的地表距离 (单位：米)
+// 依据 Haversine 公式
 export function haversineDistance(
   lat1: number, lon1: number,
   lat2: number, lon2: number
@@ -13,7 +14,7 @@ export function haversineDistance(
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-// Bearing (degrees, 0=N, clockwise) from point1 to point2
+// 计算从 point1 到 point2 的方位角 (单位：度，0=正北，顺时针方向)
 export function bearing(
   lat1: number, lon1: number,
   lat2: number, lon2: number
@@ -28,19 +29,19 @@ export function bearing(
   return (toDeg(Math.atan2(y, x)) + 360) % 360;
 }
 
-// Cartesian (flat plane) distance
-// Supports Gauss-Krüger full-value coordinates (e.g., Y with zone prefix)
+// 计算平面直角坐标系下两点之间的欧几里得距离 (单位：米)
+// 支持高斯-克吕格全值坐标 (例如：Y 轴携带带号前缀)
 export function cartesianDistance(x1: number, y1: number, x2: number, y2: number): number {
   return Math.sqrt((x2 - x1) ** 2 + (y2 - y1) ** 2);
 }
 
-// Cartesian bearing (degrees, 0=N/+X, clockwise)
-// In Gauss-Krüger, X is Northing (North), Y is Easting (East).
-// Thus dx is difference in North, dy is difference in East.
-// atan2(dy, dx) returns angle from North clockwise.
+// 计算平面直角坐标系下两点间的方位角 (单位：度，0=正北/+X轴，顺时针方向)
+// 在高斯-克吕格模型中，X 代表北向 (Northing)，Y 代表东向 (Easting)
+// 因此 dx 是南北间距，dy 是东西间距
+// Math.atan2(dy, dx) 返回相对于正北轴按顺时针旋转的角度
 export function cartesianBearing(x1: number, y1: number, x2: number, y2: number): number {
-  const dx = x2 - x1; // Northing diff
-  const dy = y2 - y1; // Easting diff
+  const dx = x2 - x1; // 南北向差异 (Northing diff)
+  const dy = y2 - y1; // 东西向差异 (Easting diff)
   const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
   return (angle + 360) % 360;
 }
