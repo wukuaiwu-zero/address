@@ -74,6 +74,28 @@ export function isFullValueCoordinate(x: number, y: number): boolean {
   return isXValid && isYValid;
 }
 
+export function validateCoordinatePair(
+  mode: 'wgs84' | 'cartesian',
+  a: number,
+  b: number
+): string | null {
+  if (!Number.isFinite(a) || !Number.isFinite(b)) {
+    return '坐标数值无效';
+  }
+
+  if (mode === 'wgs84') {
+    if (a < -90 || a > 90) return '纬度必须在 -90 到 90 之间';
+    if (b < -180 || b > 180) return '经度必须在 -180 到 180 之间';
+    return null;
+  }
+
+  if (!isFullValueCoordinate(a, b)) {
+    return 'XY模式仅支持高斯-克吕格全值坐标：X 需为 7 位，Y 需为 8 位（含带号）';
+  }
+
+  return null;
+}
+
 import proj4 from 'proj4';
 
 /**

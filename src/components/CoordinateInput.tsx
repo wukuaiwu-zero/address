@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { isFullValueCoordinate } from '@/lib/geo';
+import { validateCoordinatePair } from '@/lib/geo';
+import { toast } from '@/components/ui/use-toast';
 
 export type CoordMode = 'wgs84' | 'cartesian';
 
@@ -23,6 +24,14 @@ export default function CoordinateInput({
 }: CoordinateInputProps) {
   const [valueA, setValueA] = useState(initialA?.toString() ?? '');
   const [valueB, setValueB] = useState(initialB?.toString() ?? '');
+  const [activeField, setActiveField] = useState<'a' | 'b'>('a');
+
+  useEffect(() => {
+    if (!open) return;
+    setValueA(initialA?.toString() ?? '');
+    setValueB(initialB?.toString() ?? '');
+    setActiveField('a');
+  }, [open, initialA, initialB, mode]);
 
   const labelA = mode === 'wgs84' ? '纬度 LAT' : 'X (北)';
   const labelB = mode === 'wgs84' ? '经度 LON' : 'Y (东)';
@@ -31,14 +40,14 @@ export default function CoordinateInput({
     const a = parseFloat(valueA);
     const b = parseFloat(valueB);
     
-    if (isNaN(a) || isNaN(b)) return;
-
-    // 高斯-克吕格全值坐标强制校验
-    if (mode === 'cartesian') {
-      if (!isFullValueCoordinate(a, b)) {
-        alert('XY模式仅支持高斯-克吕格全值坐标：\n- X 需为 7 位有效数字\n- Y 需为 8 位有效数字（含带号）');
-        return;
-      }
+    const validationError = validateCoordinatePair(mode, a, b);
+    if (validationError) {
+      toast({
+        variant: 'destructive',
+        title: '坐标无效',
+        description: validationError,
+      });
+      return;
     }
 
     onSave({ a, b });
@@ -61,8 +70,6 @@ export default function CoordinateInput({
       setter(v => v + key);
     }
   };
-
-  const [activeField, setActiveField] = useState<'a' | 'b'>('a');
 
   const keys = ['7', '8', '9', '4', '5', '6', '1', '2', '3', '-', '0', '.'];
 

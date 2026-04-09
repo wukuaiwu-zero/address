@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import type { CoordMode } from '@/components/CoordinateInput';
+import { validateCoordinatePair } from '@/lib/geo';
+import { toast } from '@/components/ui/use-toast';
 
 /**
  * 缓存的坐标点数据结构
@@ -48,10 +50,25 @@ export default function PointsCacheDrawer({
    */
   const handleSaveNew = () => {
     // 基础校验
-    if (!newName.trim()) return alert('请输入名称');
+    if (!newName.trim()) {
+      toast({
+        variant: 'destructive',
+        title: '名称不能为空',
+        description: '请先填写坐标点名称',
+      });
+      return;
+    }
     const a = parseFloat(newA);
     const b = parseFloat(newB);
-    if (isNaN(a) || isNaN(b)) return alert('坐标数值无效');
+    const validationError = validateCoordinatePair(newMode, a, b);
+    if (validationError) {
+      toast({
+        variant: 'destructive',
+        title: '坐标无效',
+        description: validationError,
+      });
+      return;
+    }
 
     // 触发外部添加方法，由外部附加随机 ID
     onAddPoint({

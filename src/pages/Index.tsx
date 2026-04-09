@@ -6,6 +6,7 @@ import CoordinatePanel from '@/components/CoordinatePanel';
 import CoordinateInput, { type CoordMode } from '@/components/CoordinateInput';
 import PointsCacheDrawer, { type CachedPoint } from '@/components/PointsCacheDrawer';
 import StatusBar from '@/components/StatusBar';
+import { toast } from '@/components/ui/use-toast';
 import { useGeolocation } from '@/hooks/useGeolocation';
 import { useDeviceOrientation } from '@/hooks/useDeviceOrientation';
 import {
@@ -37,8 +38,9 @@ function loadState(): SavedState {
     if (raw) return JSON.parse(raw);
   } catch {
     // 如果加载失败，返回默认初始状态
-    return { mode: 'wgs84', myA: null, myB: null, targetA: null, targetB: null };
+    return { mode: 'wgs84', myA: null, myB: null, targetA: null, targetB: null, cachedPoints: [] };
   }
+  return { mode: 'wgs84', myA: null, myB: null, targetA: null, targetB: null, cachedPoints: [] };
 }
 
 /**
@@ -327,7 +329,11 @@ export default function Index() {
             setTargetB(point.b);
             setCacheDrawerOpen(false);
           } else {
-            alert(`请先切换到 ${point.mode === 'wgs84' ? 'GPS' : 'XY'} 模式再使用该坐标点`);
+            toast({
+              variant: 'destructive',
+              title: '坐标模式不一致',
+              description: `请先切换到 ${point.mode === 'wgs84' ? 'GPS' : 'XY'} 模式再使用该坐标点`,
+            });
           }
         }}
       />
