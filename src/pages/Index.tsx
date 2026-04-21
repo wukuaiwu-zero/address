@@ -5,6 +5,7 @@ import DistanceDisplay from '@/components/DistanceDisplay';
 import CoordinatePanel from '@/components/CoordinatePanel';
 import CoordinateInput, { type CoordMode } from '@/components/CoordinateInput';
 import PointsCacheDrawer, { type CachedPoint } from '@/components/PointsCacheDrawer';
+import CoordinateConverterDrawer from '@/components/CoordinateConverterDrawer';
 import StatusBar from '@/components/StatusBar';
 import { toast } from '@/components/ui/use-toast';
 import { useGeolocation } from '@/hooks/useGeolocation';
@@ -12,7 +13,8 @@ import { useDeviceOrientation } from '@/hooks/useDeviceOrientation';
 import {
   haversineDistance, bearing as calcBearing,
   cartesianDistance, cartesianBearing,
-  wgs84ToGaussKruger, gaussKrugerToWgs84
+  wgs84ToGaussKruger, gaussKrugerToWgs84,
+  validateCoordinatePair,
 } from '@/lib/geo';
 
 // 本地存储的键名，用于持久化页面状态
@@ -21,30 +23,38 @@ const STORAGE_KEY = 'wayfinder_state';
 // 定义需要保存的状态接口
 interface SavedState {
   mode: CoordMode;        // 坐标模式：wgs84 或 cartesian
-  myA: number | null;     // 我方坐标 A (纬度或 X)
-  myB: number | null;     // 我方坐标 B (经度或 Y)
-  targetA: number | null; // 目标坐标 A (纬度或 X)
-  targetB: number | null; // 目标坐标 B (经度或 Y)
   cachedPoints?: CachedPoint[]; // 本地缓存的坐标点
 }
 
 /**
- * 从 localStorage 加载保存的状态
- * 如果加载失败或不存在，则返回默认初始状态
+ * 从 localStorage 恢复页面可持久化状态。
+ *
+ * 这里只恢复坐标模式和缓存点，不恢复实时定位、当前目标或我方坐标。定位类
+ * 数据具有明显时效性，跨会话复用可能导致导航方向错误；缓存点则属于用户
+ * 主动维护的数据，适合长期保留。
  */
 function loadState(): SavedState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<SavedState>;
+      return {
+        mode: parsed.mode === 'cartesian' ? 'cartesian' : 'wgs84',
+        cachedPoints: Array.isArray(parsed.cachedPoints) ? parsed.cachedPoints : [],
+      };
+    }
   } catch {
     // 如果加载失败，返回默认初始状态
-    return { mode: 'wgs84', myA: null, myB: null, targetA: null, targetB: null, cachedPoints: [] };
+    return { mode: 'wgs84', cachedPoints: [] };
   }
-  return { mode: 'wgs84', myA: null, myB: null, targetA: null, targetB: null, cachedPoints: [] };
+  return { mode: 'wgs84', cachedPoints: [] };
 }
 
 /**
- * 将当前状态保存到 localStorage
+ * 持久化页面状态。
+ *
+ * 保存内容保持最小化，避免把 GPS 坐标、传感器状态或临时弹窗状态写入本地
+ * 存储，减少下次启动时出现过期上下文的概率。
  */
 function saveState(s: SavedState) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(s));
@@ -54,14 +64,16 @@ export default function Index() {
   // 初始化状态，尝试从本地存储恢复
   const saved = loadState();
   const [mode, setMode] = useState<CoordMode>(saved.mode);
-  const [myA, setMyA] = useState<number | null>(saved.myA);
-  const [myB, setMyB] = useState<number | null>(saved.myB);
-  const [targetA, setTargetA] = useState<number | null>(saved.targetA);
-  const [targetB, setTargetB] = useState<number | null>(saved.targetB);
+  const [myA, setMyA] = useState<number | null>(null);
+  const [myB, setMyB] = useState<number | null>(null);
+  const [targetA, setTargetA] = useState<number | null>(null);
+  const [targetB, setTargetB] = useState<number | null>(null);
   
   // 缓存点的状态
   const [cachedPoints, setCachedPoints] = useState<CachedPoint[]>(saved.cachedPoints || []);
   const [cacheDrawerOpen, setCacheDrawerOpen] = useState(false);
+  // 坐标转换工具箱是独立辅助面板，只读取当前 GPS 作为可选填充值，不改写我方/目标点。
+  const [converterOpen, setConverterOpen] = useState(false);
 
   // 控制坐标输入模态框的打开状态 ('my' | 'target' | null)
   const [inputOpen, setInputOpen] = useState<'my' | 'target' | null>(null);
@@ -76,13 +88,20 @@ export default function Index() {
     geo.startWatching();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 每当核心状态发生变化时，持久化到本地存储
+  // 只持久化模式和手动缓存点；当前我方/目标坐标每次启动都重新输入或导入
   useEffect(() => {
-    saveState({ mode, myA, myB, targetA, targetB, cachedPoints });
-  }, [mode, myA, myB, targetA, targetB, cachedPoints]);
+    saveState({ mode, cachedPoints });
+  }, [mode, cachedPoints]);
 
   /**
-   * 切换模式，并在 WGS84 和笛卡尔坐标系之间转换当期的定位点
+   * 切换坐标模式，并同步转换当前已输入的我方/目标坐标。
+   *
+   * 页面状态中的 A/B 字段在两种模式下含义不同：
+   * - WGS84: A=纬度, B=经度
+   * - cartesian: A=X/北向, B=Y/东向
+   *
+   * 因此模式切换不能只改 `mode`，必须把已有坐标投影到目标坐标系；缺失任一
+   * 分量的点会被清空，避免留下半组无法计算的坐标。
    */
   const handleModeChange = (newMode: CoordMode) => {
     if (newMode === mode) return;
@@ -102,13 +121,31 @@ export default function Index() {
     } else {
       // 从直角平面 XYZ (高斯-克吕格) 转换为 经纬度 WGS84
       let newMyA = null, newMyB = null, newTargetA = null, newTargetB = null;
+      let invalidCartesianPoint = false;
       if (myA !== null && myB !== null) {
-        const wgs = gaussKrugerToWgs84(myA, myB); // myA 为南北轴 X, myB 为东西轴 Y
-        newMyA = wgs.lat; newMyB = wgs.lon;
+        const validationError = validateCoordinatePair('cartesian', myA, myB);
+        if (validationError) {
+          invalidCartesianPoint = true;
+        } else {
+          const wgs = gaussKrugerToWgs84(myA, myB); // myA 为南北轴 X, myB 为东西轴 Y
+          newMyA = wgs.lat; newMyB = wgs.lon;
+        }
       }
       if (targetA !== null && targetB !== null) {
-        const wgs = gaussKrugerToWgs84(targetA, targetB);
-        newTargetA = wgs.lat; newTargetB = wgs.lon;
+        const validationError = validateCoordinatePair('cartesian', targetA, targetB);
+        if (validationError) {
+          invalidCartesianPoint = true;
+        } else {
+          const wgs = gaussKrugerToWgs84(targetA, targetB);
+          newTargetA = wgs.lat; newTargetB = wgs.lon;
+        }
+      }
+      if (invalidCartesianPoint) {
+        toast({
+          variant: 'destructive',
+          title: '坐标无法转换',
+          description: '当前 XY 坐标不是国内高斯-克吕格 6 度带全值坐标，已清空无效点位',
+        });
       }
       setMyA(newMyA); setMyB(newMyB); setTargetA(newTargetA); setTargetB(newTargetB);
     }
@@ -117,8 +154,10 @@ export default function Index() {
   };
 
   /**
-   * 处理 GPS 导入逻辑
-   * 如果当前在 WGS84，则直接赋值；如果在直角系，则进行投影后再赋值
+   * 将当前 GPS 坐标导入为“我方”坐标。
+   *
+   * GPS API 固定返回 WGS84 经纬度；当页面处在 XY 模式时，需要先转换为
+   * 高斯-克吕格全值坐标，才能和目标 XY 坐标参与距离和方位计算。
    */
   const handleGpsImport = useCallback(() => {
     if (geo.latitude !== null && geo.longitude !== null) {
@@ -133,7 +172,7 @@ export default function Index() {
     }
   }, [mode, geo.latitude, geo.longitude]);
 
-  // 计算距离和方位角
+  // 根据当前模式计算距离和方位角；没有完整两点坐标时保持空值，由展示层显示占位符。
   let distance: number | null = null;
   let targetBearingDeg: number | null = null;
 
@@ -151,13 +190,17 @@ export default function Index() {
   }
 
   /**
-   * 判断是否 "对准目标"
-   * 计算目标方位角与当前设备朝向的差值，如果绝对值在 5 度以内，则视为对准
+   * 判断是否已经对准目标。
+   *
+   * 角度差同样需要处理 0/360 度回绕，这里把差值折算到 [-180, 180] 附近。
+   * 5 度作为触觉反馈阈值，能容忍手机罗盘的自然抖动，同时保持明确的指向感。
    */
   const onTrack = targetBearingDeg !== null && Math.abs(((targetBearingDeg - heading + 540) % 360) - 180) <= 5;
 
   /**
-   * 当对准目标时，触发设备震动反馈 (如果浏览器支持)
+   * 当对准目标时触发短震动反馈。
+   *
+   * `navigator.vibrate` 在部分浏览器或桌面环境不可用，因此需要能力检测。
    */
   useEffect(() => {
     if (onTrack && navigator.vibrate) {
@@ -165,14 +208,19 @@ export default function Index() {
     }
   }, [onTrack]);
 
-  // 处理传感器权限申请（主要针对 iOS）
+  /**
+   * 处理传感器权限申请。
+   *
+   * iOS 要求权限请求发生在用户手势中，所以根容器在未授权时绑定点击事件；
+   * 已授权后移除该 handler，避免后续点击页面重复触发权限流程。
+   */
   const handleStartSensors = () => {
     if (!permissionGranted) requestPermission();
   };
 
   return (
     <div
-      className="min-h-screen flex flex-col bg-background"
+      className="min-h-screen flex flex-col bg-background overflow-y-auto"
       style={{ gridTemplateRows: 'auto 1fr auto' }}
       onClick={!permissionGranted ? handleStartSensors : undefined}
     >
@@ -181,23 +229,42 @@ export default function Index() {
         accuracy={geo.accuracy}
         timestamp={geo.timestamp}
         gpsError={geo.error}
+        locating={geo.locating}
+        canRetry={geo.canRetry}
+        onRetryLocation={geo.startWatching}
         action={
-          <button 
-            className="p-1 rounded-full bg-secondary text-foreground shadow-sm hover:opacity-80 active:scale-95 transition-all"
-            onClick={() => setCacheDrawerOpen(true)}
-            aria-label="更多"
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="3" y1="12" x2="21" y2="12"></line>
-              <line x1="3" y1="6" x2="21" y2="6"></line>
-              <line x1="3" y1="18" x2="21" y2="18"></line>
-            </svg>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              className="p-1 rounded-full bg-secondary text-foreground shadow-sm hover:opacity-80 active:scale-95 transition-all"
+              onClick={() => setConverterOpen(true)}
+              aria-label="坐标转换"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="4" y="3" width="16" height="18" rx="2"></rect>
+                <line x1="8" y1="7" x2="16" y2="7"></line>
+                <line x1="8" y1="11" x2="10" y2="11"></line>
+                <line x1="14" y1="11" x2="16" y2="11"></line>
+                <line x1="8" y1="15" x2="10" y2="15"></line>
+                <line x1="14" y1="15" x2="16" y2="15"></line>
+              </svg>
+            </button>
+            <button 
+              className="p-1 rounded-full bg-secondary text-foreground shadow-sm hover:opacity-80 active:scale-95 transition-all"
+              onClick={() => setCacheDrawerOpen(true)}
+              aria-label="更多"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="3" y1="12" x2="21" y2="12"></line>
+                <line x1="3" y1="6" x2="21" y2="6"></line>
+                <line x1="3" y1="18" x2="21" y2="18"></line>
+              </svg>
+            </button>
+          </div>
         }
       />
 
       {/* 模式切换器：在 wgs84 和 cartesian 之间切换 */}
-      <div className="flex flex-col items-center px-4 pb-2">
+      <div className="flex flex-col items-center px-4 pb-1">
         <div className="flex bg-secondary rounded-lg p-1 shadow-instrument">
           <button
             className={`px-4 py-2 rounded-md font-label text-xs transition-colors duration-150 ${mode === 'wgs84' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground'
@@ -214,12 +281,6 @@ export default function Index() {
             平面直角 XY
           </button>
         </div>
-        {mode === 'cartesian' && (
-          <span className="font-label text-[10px] text-accent mt-1.5 opacity-80 mb-2">
-            仅限高斯-克吕格全值坐标 (X:7位, Y:8位)
-          </span>
-        )}
-        
         {/* 当前模式下的快捷标签 (Tags) */}
         {cachedPoints.filter(p => p.mode === mode).length > 0 && (
           <div className="flex gap-2 w-full overflow-x-auto pb-2 mt-2 hide-scrollbar">
@@ -248,7 +309,7 @@ export default function Index() {
 
       {/* 权限提示：如果未获得传感器权限，引导用户点击启用 */}
       {!permissionGranted && (
-        <div className="text-center px-4 py-2">
+        <div className="text-center px-4 py-1">
           <span className="font-label text-accent text-xs">点击屏幕启用罗盘传感器</span>
         </div>
       )}
@@ -256,7 +317,7 @@ export default function Index() {
       {/* 中心显示区域：
           - 平面模式且坐标完整时展示网格视图 (GridView)
           - 其他情况下展示罗盘刻度盘 (CompassDial) */}
-      <div className="flex-1 flex items-center justify-center">
+      <div className="flex-1 min-h-0 flex items-center justify-center">
         {mode === 'cartesian' && myA !== null && myB !== null && targetA !== null && targetB !== null ? (
           <GridView myX={myA} myY={myB} targetX={targetA} targetY={targetB} />
         ) : (
@@ -308,6 +369,13 @@ export default function Index() {
         initialB={targetB ?? undefined}
       />
       
+      <CoordinateConverterDrawer
+        open={converterOpen}
+        onClose={() => setConverterOpen(false)}
+        currentLat={geo.latitude}
+        currentLon={geo.longitude}
+      />
+
       {/* 缓存点管理抽屉 */}
       <PointsCacheDrawer
         open={cacheDrawerOpen}

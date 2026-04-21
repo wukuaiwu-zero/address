@@ -1,7 +1,8 @@
-import { motion } from 'framer-motion';
-
 /**
  * 指南针表盘组件 (CompassDial) 属性接口
+ *
+ * 表盘自身不读取传感器，只消费首页传入的目标方位和设备朝向。这样传感器权限、
+ * 平滑动画和导航判断都集中在 Hook/页面层，组件只负责可视化。
  */
 interface CompassDialProps {
   targetBearing: number; // 目标点相对于正北的方向角（度数）
@@ -10,8 +11,13 @@ interface CompassDialProps {
 }
 
 export default function CompassDial({ targetBearing, deviceHeading, onTrack }: CompassDialProps) {
-  // 计算相对方位角：即目标方向与当前手机朝向的角度差
-  const relativeBearing = (targetBearing - deviceHeading + 360) % 360;
+  /**
+   * 目标相对手机正前方的角度。
+   *
+   * targetBearing 是相对正北的绝对方位，deviceHeading 是手机当前朝向；
+   * 二者相减后即可得到目标指针在屏幕中的旋转角。
+   */
+  const relativeBearing = targetBearing - deviceHeading;
 
   // 生成每隔 30° 一个刻度的数组
   const ticks = Array.from({ length: 12 }, (_, i) => i * 30);
@@ -23,11 +29,9 @@ export default function CompassDial({ targetBearing, deviceHeading, onTrack }: C
       <div className="absolute inset-0 rounded-full border-2 border-border shadow-instrument" />
 
       {/* 随设备陀螺仪旋转的带有刻度的表盘 */}
-      <motion.div
+      <div
         className="absolute inset-3"
-        animate={{ rotate: -deviceHeading }}
-        transition={{ type: 'tween', duration: 0.3, ease: [0.2, 0.0, 0, 1.0] }}
-        style={{ willChange: 'transform' }}
+        style={{ transform: `rotate(${-deviceHeading}deg)`, willChange: 'transform' }}
       >
         {ticks.map((deg) => (
           <div
@@ -50,7 +54,7 @@ export default function CompassDial({ targetBearing, deviceHeading, onTrack }: C
             )}
           </div>
         ))}
-      </motion.div>
+      </div>
 
       {/* 顶部固定的参照指针 (位于12点钟方向)，代表用户手机正前方 */}
       <div className="absolute top-2 left-1/2 -translate-x-1/2 z-10">
@@ -60,11 +64,9 @@ export default function CompassDial({ targetBearing, deviceHeading, onTrack }: C
       </div>
 
       {/* 目标点方向指针 (采用经典红白相间的物理指南针样式) */}
-      <motion.div
+      <div
         className="absolute inset-6 flex justify-center"
-        animate={{ rotate: relativeBearing }}
-        transition={{ type: 'tween', duration: 0.3, ease: [0.2, 0.0, 0, 1.0] }}
-        style={{ willChange: 'transform' }}
+        style={{ transform: `rotate(${relativeBearing}deg)`, willChange: 'transform' }}
       >
         <div className="flex flex-col items-center justify-center h-full relative">
           {/* 指向目标的一端 (红色，对准时变为绿色) */}
@@ -75,7 +77,7 @@ export default function CompassDial({ targetBearing, deviceHeading, onTrack }: C
           <div className="absolute bottom-0 w-0 h-0 border-l-[8px] border-l-transparent border-r-[8px] border-r-transparent border-t-[60px] border-t-foreground"
           />
         </div>
-      </motion.div>
+      </div>
 
       {/* 表盘的中心圆点 */}
       <div className={`w-4 h-4 rounded-full z-20 transition-colors duration-150 ${

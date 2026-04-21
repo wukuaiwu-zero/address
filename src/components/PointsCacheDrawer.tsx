@@ -1,11 +1,20 @@
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import type { CoordMode } from '@/components/CoordinateInput';
-import { validateCoordinatePair } from '@/lib/geo';
+import {
+  dmsToDecimal,
+  formatDms,
+  validateCoordinatePair,
+  validateDmsParts,
+  type DmsParts,
+} from '@/lib/geo';
 import { toast } from '@/components/ui/use-toast';
 
 /**
  * 缓存的坐标点数据结构
+ *
+ * 坐标点保存时带上所属坐标模式，避免把经纬度误当作 XY 坐标使用。首页在
+ * 选中缓存点时会再次检查 mode，确保当前计算链路中的坐标含义一致。
  */
 export interface CachedPoint {
   id: string;        // 唯一随机标识符
@@ -17,6 +26,9 @@ export interface CachedPoint {
 
 /**
  * 坐标点缓存抽屉组件 (PointsCacheDrawer) 属性
+ *
+ * 组件本身不直接持久化数据，只通过回调把新增、删除、选中事件交给首页。
+ * 这样 localStorage 的读写集中在页面层，抽屉只关注编辑和展示逻辑。
  */
 interface PointsCacheDrawerProps {
   open: boolean;                                     // 抽屉是否展开
@@ -44,9 +56,16 @@ export default function PointsCacheDrawer({
   const [newMode, setNewMode] = useState<CoordMode>(currentMode);
   const [newA, setNewA] = useState('');
   const [newB, setNewB] = useState('');
+  const [newDmsA, setNewDmsA] = useState<DmsInputState>({ deg: '', min: '', sec: '' });
+  const [newDmsB, setNewDmsB] = useState<DmsInputState>({ deg: '', min: '', sec: '' });
 
   /**
-   * 提交保存新坐标点的逻辑处理
+   * 提交保存新坐标点。
+   *
+   * 保存流程包含三步：
+   * 1. 校验名称，避免列表中出现无法识别的空白条目。
+   * 2. 按当前模式解析坐标，WGS84 先从 DMS 转十进制度，XY 直接解析数值。
+   * 3. 调用外部 `onAddPoint`，由页面层补充 ID 并持久化。
    */
   const handleSaveNew = () => {
     // 基础校验
@@ -58,9 +77,11 @@ export default function PointsCacheDrawer({
       });
       return;
     }
-    const a = parseFloat(newA);
-    const b = parseFloat(newB);
-    const validationError = validateCoordinatePair(newMode, a, b);
+    const a = newMode === 'wgs84' ? dmsToDecimal(fieldsToDms(newDmsA)) : parseFloat(newA);
+    const b = newMode === 'wgs84' ? dmsToDecimal(fieldsToDms(newDmsB)) : parseFloat(newB);
+    const validationError = newMode === 'wgs84'
+      ? validateDmsParts('lat', fieldsToDms(newDmsA)) ?? validateDmsParts('lon', fieldsToDms(newDmsB))
+      : validateCoordinatePair(newMode, a, b);
     if (validationError) {
       toast({
         variant: 'destructive',
@@ -82,6 +103,8 @@ export default function PointsCacheDrawer({
     setNewName('');
     setNewA('');
     setNewB('');
+    setNewDmsA({ deg: '', min: '', sec: '' });
+    setNewDmsB({ deg: '', min: '', sec: '' });
   };
 
   return (
@@ -138,20 +161,29 @@ export default function PointsCacheDrawer({
                     value={newName}
                     onChange={(e) => setNewName(e.target.value)}
                   />
-                  <input
-                    type="number"
-                    placeholder={newMode === 'wgs84' ? '纬度 LAT' : 'X (北)'}
-                    className="bg-secondary text-foreground text-sm p-3 rounded-lg border border-transparent focus:border-primary outline-none font-coord transition-colors"
-                    value={newA}
-                    onChange={(e) => setNewA(e.target.value)}
-                  />
-                  <input
-                    type="number"
-                    placeholder={newMode === 'wgs84' ? '经度 LON' : 'Y (东)'}
-                    className="bg-secondary text-foreground text-sm p-3 rounded-lg border border-transparent focus:border-primary outline-none font-coord transition-colors"
-                    value={newB}
-                    onChange={(e) => setNewB(e.target.value)}
-                  />
+                  {newMode === 'wgs84' ? (
+                    <>
+                      <DmsInputs label="纬度 LAT" value={newDmsA} onChange={setNewDmsA} />
+                      <DmsInputs label="经度 LON" value={newDmsB} onChange={setNewDmsB} />
+                    </>
+                  ) : (
+                    <>
+                      <input
+                        type="number"
+                        placeholder="X (北)"
+                        className="bg-secondary text-foreground text-sm p-3 rounded-lg border border-transparent focus:border-primary outline-none font-coord transition-colors"
+                        value={newA}
+                        onChange={(e) => setNewA(e.target.value)}
+                      />
+                      <input
+                        type="number"
+                        placeholder="Y (东)"
+                        className="bg-secondary text-foreground text-sm p-3 rounded-lg border border-transparent focus:border-primary outline-none font-coord transition-colors"
+                        value={newB}
+                        onChange={(e) => setNewB(e.target.value)}
+                      />
+                    </>
+                  )}
                 </div>
                 <div className="flex gap-2 pt-4 px-1 shrink-0">
                   <button
@@ -190,7 +222,7 @@ export default function PointsCacheDrawer({
                               </span>
                             </div>
                             <span className="font-coord text-muted-foreground text-xs truncate">
-                              {p.mode === 'wgs84' ? `${p.a.toFixed(5)}, ${p.b.toFixed(5)}` : `${p.a}, ${p.b}`}
+                              {p.mode === 'wgs84' ? `${formatDms(p.a)}, ${formatDms(p.b)}` : `${p.a}, ${p.b}`}
                             </span>
                           </div>
                           <button
@@ -228,5 +260,78 @@ export default function PointsCacheDrawer({
         </motion.div>
       )}
     </AnimatePresence>
+  );
+}
+
+type DmsInputState = Record<keyof DmsParts, string>;
+
+/**
+ * 将缓存点表单中的 DMS 字符串字段转换为数值结构。
+ *
+ * 这里不提前兜底空字符串，让 NaN 继续流入校验函数，以便所有 DMS 输入错误
+ * 都由统一的校验逻辑生成提示文案。
+ */
+function fieldsToDms(fields: DmsInputState): DmsParts {
+  return {
+    deg: parseFloat(fields.deg),
+    min: parseFloat(fields.min),
+    sec: parseFloat(fields.sec),
+  };
+}
+
+/**
+ * 渲染缓存点表单中的一组 DMS 输入框。
+ *
+ * 与主坐标输入弹窗不同，缓存抽屉使用原生 input，适合批量录入和系统键盘；
+ * 但保存前仍复用同一套 DMS 校验函数，保持坐标合法性一致。
+ */
+function DmsInputs({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: DmsInputState;
+  onChange: (next: DmsInputState) => void;
+}) {
+  const update = (key: keyof DmsParts, nextValue: string) => {
+    onChange({ ...value, [key]: nextValue });
+  };
+
+  return (
+    <div>
+      <span className="font-label text-muted-foreground text-xs block mb-2">{label}</span>
+      <div className="grid grid-cols-3 gap-2">
+        <input
+          type="number"
+          inputMode="numeric"
+          placeholder="度"
+          className="bg-secondary text-foreground text-sm p-3 rounded-lg border border-transparent focus:border-primary outline-none font-coord transition-colors"
+          value={value.deg}
+          onChange={(e) => update('deg', e.target.value)}
+        />
+        <input
+          type="number"
+          inputMode="numeric"
+          min={0}
+          max={59}
+          placeholder="分"
+          className="bg-secondary text-foreground text-sm p-3 rounded-lg border border-transparent focus:border-primary outline-none font-coord transition-colors"
+          value={value.min}
+          onChange={(e) => update('min', e.target.value)}
+        />
+        <input
+          type="number"
+          inputMode="decimal"
+          min={0}
+          max={59.999}
+          step="0.001"
+          placeholder="秒"
+          className="bg-secondary text-foreground text-sm p-3 rounded-lg border border-transparent focus:border-primary outline-none font-coord transition-colors"
+          value={value.sec}
+          onChange={(e) => update('sec', e.target.value)}
+        />
+      </div>
+    </div>
   );
 }

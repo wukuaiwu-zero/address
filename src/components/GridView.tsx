@@ -2,8 +2,13 @@ import { useMemo, useState, useRef, useCallback, useEffect } from 'react';
 
 /**
  * 网格视图组件 (GridView)
+ *
  * 用于在二维笛卡尔坐标系下绘制用户原点和目标点之间的相对位置关系。
  * 支持触控拖拽平移、双指缩放和双击放大。
+ *
+ * 组件接收的是高斯-克吕格全值坐标。渲染时把“我方”视为屏幕原点，
+ * 只展示目标相对我方的北向/东向偏移，避免全值坐标本身过大导致画布精度
+ * 和可读性下降。
  */
 interface GridViewProps {
   myX: number;       // 我方横轴坐标 (高斯-克吕格模型下为 X=北向)
@@ -39,7 +44,12 @@ export default function GridView({ myX, myY, targetX, targetY }: GridViewProps) 
     setPanY(0);
   }, [myX, myY, targetX, targetY]);
 
-  // 计算基础缩放比例：根据目标与原点的相对距离，保证两者都能在画布内完整展示（留有视觉边距）
+  /**
+   * 计算基础缩放比例。
+   *
+   * 初始视图需要同时容纳我方和目标点，并保留 30% 的视觉边距。后续用户缩放
+   * 会乘在该基础比例上，因此任何坐标更新都会先回到适配全局的默认视野。
+   */
   const baseScale = useMemo(() => {
     const maxAbs = Math.max(Math.abs(dEasting), Math.abs(dNorthing), 1);
     const range = maxAbs * 1.3;
@@ -48,7 +58,12 @@ export default function GridView({ myX, myY, targetX, targetY }: GridViewProps) 
 
   const scale = baseScale * zoom;
 
-  // 动态计算合理的网格刻度步进值：依据目前可视范围动态调整以防止刻度过于密集
+  /**
+   * 动态计算网格刻度步进。
+   *
+   * 目标是让主刻度大致保持在每半屏 3 条左右。步进只取 1/2/5/10 这类
+   * 常见刻度，用户缩放时读数更容易理解。
+   */
   const gridStep = useMemo(() => {
     const visibleRange = inner / 2 / scale;
     const rawStep = visibleRange / 3;
@@ -69,7 +84,7 @@ export default function GridView({ myX, myY, targetX, targetY }: GridViewProps) 
   const tx = cx + dEasting * scale;
   const ty = cy - dNorthing * scale;
 
-  // 预生成背景网格线集合
+  // 预生成背景网格线和刻度标签，渲染阶段只做数组映射，避免 JSX 中混入复杂计算。
   type GridLine = { x1: number; y1: number; x2: number; y2: number; type: 'axis' | 'major' | 'sub' };
   const subStep = gridStep / 4;
   const lines: GridLine[] = [];
@@ -102,7 +117,12 @@ export default function GridView({ myX, myY, targetX, targetY }: GridViewProps) 
 
   const dist = Math.sqrt(dEasting * dEasting + dNorthing * dNorthing);
 
-  // --- 手势交互事件处理器 (Gestures) ---
+  /**
+   * 处理双击/双触快速放大。
+   *
+   * 使用时间差判断双击，统一支持鼠标点击和触摸点击；缩放上限为 16 倍，
+   * 防止用户连续点击后网格变得不可操作。
+   */
   const handleDoubleTap = useCallback((e: React.TouchEvent | React.MouseEvent) => {
     const now = Date.now();
     if (now - lastTapRef.current < 300) {
@@ -113,6 +133,12 @@ export default function GridView({ myX, myY, targetX, targetY }: GridViewProps) 
     lastTapRef.current = now;
   }, []);
 
+  /**
+   * 记录触摸起点。
+   *
+   * 单指进入拖拽平移模式；双指进入缩放模式，并记录两指间距作为下一帧
+   * 计算缩放比例的基准。
+   */
   const handleTouchStart = useCallback((e: React.TouchEvent) => {
     if (e.touches.length === 1) {
       dragging.current = true;
@@ -127,6 +153,12 @@ export default function GridView({ myX, myY, targetX, targetY }: GridViewProps) 
     }
   }, []);
 
+  /**
+   * 处理触摸移动。
+   *
+   * 单指移动更新 pan 偏移；双指移动按两帧之间的距离比例更新 zoom。
+   * `preventDefault` 用于阻止页面滚动与手势缩放抢占网格操作。
+   */
   const handleTouchMove = useCallback((e: React.TouchEvent) => {
     e.preventDefault();
     if (e.touches.length === 1 && dragging.current && lastTouch.current) {
@@ -146,13 +178,20 @@ export default function GridView({ myX, myY, targetX, targetY }: GridViewProps) 
     }
   }, []);
 
+  /**
+   * 结束当前触摸手势并清理临时引用。
+   */
   const handleTouchEnd = useCallback(() => {
     dragging.current = false;
     lastTouch.current = null;
     lastPinchDist.current = null;
   }, []);
 
-  // 为桌面端提供鼠标滚轮支持以便缩放
+  /**
+   * 为桌面端提供鼠标滚轮缩放。
+   *
+   * 触摸设备主要通过双指缩放，桌面调试或浏览器使用时通过滚轮维持同等能力。
+   */
   const handleWheel = useCallback((e: React.WheelEvent) => {
     e.preventDefault();
     const factor = e.deltaY > 0 ? 0.9 : 1.1;
@@ -184,6 +223,17 @@ export default function GridView({ myX, myY, targetX, targetY }: GridViewProps) 
           <clipPath id="gridClip">
             <rect x={PADDING} y={PADDING} width={inner} height={inner} />
           </clipPath>
+          <marker
+            id="targetArrow"
+            markerWidth="8"
+            markerHeight="8"
+            refX="7"
+            refY="4"
+            orient="auto"
+            markerUnits="strokeWidth"
+          >
+            <path d="M0,0 L8,4 L0,8 Z" fill="hsl(var(--accent))" />
+          </marker>
         </defs>
 
         {/* 绘图区底色背景 */}
@@ -215,6 +265,7 @@ export default function GridView({ myX, myY, targetX, targetY }: GridViewProps) 
           {/* 我方与目标之间的距离指示虚线 */}
           <line x1={cx} y1={cy} x2={tx} y2={ty}
             stroke="hsl(var(--accent))" strokeWidth={1.5} strokeDasharray="6 3" opacity={0.7}
+            markerEnd="url(#targetArrow)"
           />
 
           {/* 渲染起点原点：我方位置 */}
@@ -295,6 +346,12 @@ export default function GridView({ myX, myY, targetX, targetY }: GridViewProps) 
   );
 }
 
+/**
+ * 格式化网格刻度文本。
+ *
+ * 刻度值可能随缩放变成小数，去掉尾随 0 可以让 SVG 边缘标签更短，减少
+ * 与坐标轴图例重叠的概率。
+ */
 function formatNum(v: number): string {
   if (Number.isInteger(v)) return v.toString();
   const s = v.toFixed(2);
